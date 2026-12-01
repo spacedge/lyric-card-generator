@@ -17,3 +17,5 @@ jobs:
         run: node tests/logic.test.mjs
       - name: Run blur tests
         run: node tests/blur.test.mjs
+      - name: Run media tests
+        run: node tests/media.test.mjs

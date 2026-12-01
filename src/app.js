@@ -7,6 +7,9 @@ import * as store from './storage.js';
 import { FALLBACK_SEED, makeScheme, analyzeCover, rgbToHex } from './color.js';
 import { hasRuby, stripRuby } from './ruby.js';
 import {
+  isAudioFile, isLyricFile, formatClock, parseTimedLyrics, serializePickedLines, extractAudioMetadata,
+} from './media.js';
+import {
   TEMPLATE_INFO, TEMPLATE_ORDER, FONT_PRESETS, DESIGN_WIDTH, BLUR_LEVELS, LINE_GAPS,
   makeDefaultCover, prepareCover, renderCard, fontsToLoad, groupsOf, ratioFor, modeOf, fallbackAnalysis,
 } from './render/index.js';
@@ -191,8 +194,8 @@ function cacheEls() {
     'drawerBar', 'drawerCollapseBtn',
     'focusBar', 'focusHint', 'quickClearFocus',
     'editorPanel', 'ratioSeg', 'tiles', 'tabs', 'mobileNav',
-    'coverThumb', 'coverBtn', 'coverInput',
-    'fTitle', 'fArtist', 'fLyrics', 'pasteLyricsBtn', 'clearLyricsBtn',
+    'coverThumb', 'coverBtn', 'coverInput', 'mediaInput',
+    'fTitle', 'fArtist', 'fLyrics', 'importMediaBtn', 'pasteLyricsBtn', 'clearLyricsBtn',
     'modeSeg', 'modeHelp', 'focusDisclosure', 'focusBadge', 'pickList', 'pickClear',
     'swatches', 'eyedropBtn', 'eyedropBox', 'eyedropStage', 'eyedropCanvas', 'eyedropLoupe', 'eyedropDot', 'eyedropHex', 'eyedropDone',
     'darkSeg', 'darkHelp',
@@ -201,6 +204,8 @@ function cacheEls() {
     'fScale', 'scaleOut', 'scaleReset', 'lineGapSeg', 'alignSeg', 'swTrans', 'rubyRow', 'swRuby',
     'resetBtn', 'exportBtn',
     'exportDlg', 'exportClose', 'exportImg', 'exportHint', 'exportInfo', 'swWatermark', 'saveBtn', 'shareBtn', 'copyBtn',
+    'lyricPickDlg', 'lyricPickClose', 'lyricPickTitle', 'lyricPickSub', 'lyricPickClear', 'lyricPickList',
+    'lyricTimeRow', 'lyricTimePreview', 'swSyncProgress', 'lyricPickApply',
     'snack', 'dynTheme',
   ];
   for (const id of ids) els[id] = $(id);
@@ -208,6 +213,7 @@ function cacheEls() {
   els.layout = document.querySelector('main.layout');
   els.themeColor = document.querySelector('meta[name="theme-color"]');
   els.dialog = els.exportDlg.querySelector('.dialog');
+  els.lyricDialog = els.lyricPickDlg.querySelector('.dialog');
   els.exportStage = els.exportDlg.querySelector('.export-stage');
   els.exportActions = els.exportDlg.querySelector('.export-actions');
   els.exportGrid = els.exportActions.querySelector('.grid2');
@@ -1557,6 +1563,12 @@ function bindEditor() {
     syncLyricsActions();
     touch({ fonts: true });
   });
+  els.importMediaBtn.addEventListener('click', () => els.mediaInput.click());
+  els.mediaInput.addEventListener('change', () => {
+    const file = els.mediaInput.files && els.mediaInput.files[0];
+    els.mediaInput.value = '';
+    if (file) importMediaOrLyricsFile(file);
+  });
   els.pasteLyricsBtn.addEventListener('click', pasteLyricsFromClipboard);
   els.clearLyricsBtn.addEventListener('click', () => {
     state.lyrics = '';
@@ -1723,11 +1735,311 @@ function bindEditor() {
   }
 }
 
-/* ---------- 拖放和粘贴封面 ---------- */
+/* ---------- 拖放、粘贴封面与导入本地音乐 / 歌词文件 ---------- */
+
+const SHORT_LYRIC_LIMIT = 6;
+const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
+const lpick = {
+  open: false,
+  opener: null,
+  lines: [],
+  selected: new Set(),
+  durStr: '',
+  firstAnyTime: '',
+  syncProgress: false,
+};
+
+async function readTextSmart(blob) {
+  const buf = await blob.arrayBuffer();
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    try { return new TextDecoder('gb18030').decode(buf); }
+    catch { return new TextDecoder('utf-8').decode(buf); }
+  }
+}
+
+function inferFromFileName(name) {
+  const base = String(name || '').replace(/\.[a-z0-9]+$/i, '').trim();
+  const sep = base.indexOf(' - ');
+  if (sep > 0) {
+    return {
+      artist: base.slice(0, sep).trim().slice(0, 120),
+      title: base.slice(sep + 3).trim().slice(0, 120),
+    };
+  }
+  return { artist: '', title: base.slice(0, 120) };
+}
+
+function syncLyricPickerUI() {
+  const sel = [...lpick.selected].sort((a, b) => a - b);
+  const count = sel.length;
+  els.lyricPickClear.disabled = count === 0;
+  els.lyricPickApply.disabled = count === 0;
+  els.lyricPickApply.textContent = count ? `填入已选 ${count} 句` : '请点选要分享的歌词';
+
+  const firstTimed = sel.map((i) => lpick.lines[i]).find((l) => l && l.timeSec !== null);
+  const curStr = firstTimed ? formatClock(firstTimed.timeSec) : (lpick.firstAnyTime || state.extras.cur);
+  const durStr = lpick.durStr || state.extras.dur;
+  els.lyricTimePreview.textContent = `${curStr} / ${durStr}`;
+}
+
+function openLyricPicker(lines, { title = '', artist = '', durSec = null, opener = null } = {}) {
+  if (exp.open) closeExport();
+  lpick.open = true;
+  lpick.opener = opener || document.activeElement;
+  lpick.lines = lines;
+  lpick.selected = new Set();
+
+  const firstAny = lines.find((l) => l.timeSec !== null);
+  lpick.firstAnyTime = firstAny ? formatClock(firstAny.timeSec) : '';
+  lpick.durStr = Number.isFinite(durSec) && durSec > 0 ? formatClock(durSec) : '';
+  lpick.syncProgress = !!state.extras.progress;
+
+  const songHead = [title, artist].filter(Boolean).join(' · ');
+  els.lyricPickSub.textContent = songHead
+    ? `${songHead} · 共 ${lines.length} 句（轻点多选，可跳句）`
+    : `共 ${lines.length} 句 · 轻点多选，可跳过中间句`;
+
+  els.lyricPickList.textContent = '';
+  const frag = document.createDocumentFragment();
+  lines.forEach((item, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lpick-item';
+    btn.dataset.i = String(idx);
+    btn.setAttribute('aria-pressed', 'false');
+
+    const body = document.createElement('span');
+    body.className = 'lpick-body';
+    const orig = document.createElement('span');
+    orig.className = 'lpick-orig';
+    orig.textContent = stripRuby(item.o).replace(/\s*\n\s*/g, ' ');
+    body.appendChild(orig);
+    if (item.t && item.t.trim()) {
+      const trans = document.createElement('span');
+      trans.className = 'lpick-trans';
+      trans.textContent = stripRuby(item.t).replace(/\s*\n\s*/g, ' ');
+      body.appendChild(trans);
+    }
+    btn.appendChild(body);
+
+    if (item.timeSec !== null) {
+      const time = document.createElement('span');
+      time.className = 'lpick-time';
+      time.textContent = formatClock(item.timeSec);
+      btn.appendChild(time);
+    }
+    frag.appendChild(btn);
+  });
+  els.lyricPickList.appendChild(frag);
+
+  const hasTime = lines.some((l) => l.timeSec !== null);
+  const supportsProg = !!TEMPLATE_INFO[state.template]?.supports?.progress;
+  els.lyricTimeRow.hidden = !(hasTime && supportsProg);
+  setSwitch(els.swSyncProgress, lpick.syncProgress);
+  syncLyricPickerUI();
+
+  document.body.classList.remove('dragging');
+  els.lyricPickDlg.hidden = false;
+  document.body.classList.add('modal-open');
+  setInert(true);
+  document.addEventListener('keydown', onDialogKey, true);
+  els.lyricPickList.scrollTop = 0;
+  els.lyricPickClose.focus();
+}
+
+function closeLyricPicker() {
+  if (!lpick.open) return;
+  lpick.open = false;
+  document.removeEventListener('keydown', onDialogKey, true);
+  els.lyricPickDlg.hidden = true;
+  document.body.classList.remove('modal-open');
+  setInert(false);
+  els.lyricPickList.textContent = '';
+  lpick.lines = [];
+  lpick.selected.clear();
+  const opener = lpick.opener;
+  lpick.opener = null;
+  if (opener && opener.isConnected && opener.getClientRects().length > 0) opener.focus();
+}
+
+function applyLyricPicker() {
+  const sel = [...lpick.selected].sort((a, b) => a - b);
+  if (!sel.length) return;
+  const picked = sel.map((i) => lpick.lines[i]).filter(Boolean);
+  const out = serializePickedLines(picked);
+  state.lyrics = out.text.slice(0, 40000);
+  if (out.parseMode) state.parseMode = out.parseMode;
+  state.focus = [];
+
+  const firstTimed = picked.find((l) => l.timeSec !== null);
+  if (firstTimed) state.extras.cur = formatClock(firstTimed.timeSec);
+  if (lpick.durStr) state.extras.dur = lpick.durStr;
+  if (!els.lyricTimeRow.hidden) state.extras.progress = lpick.syncProgress;
+
+  closeLyricPicker();
+  if (!desktopMQ.matches) setMobileDrawer(false);
+  syncAll();
+  touch({ fonts: true });
+  flash(`已填入 ${picked.length} 句歌词`);
+}
+
+function bindLyricPicker() {
+  els.lyricPickClose.addEventListener('click', closeLyricPicker);
+  els.lyricPickDlg.addEventListener('click', (e) => {
+    if (e.target === els.lyricPickDlg) closeLyricPicker();
+  });
+  els.lyricPickList.addEventListener('click', (e) => {
+    const btn = e.target.closest('.lpick-item');
+    if (!btn) return;
+    const idx = Number(btn.dataset.i);
+    if (!Number.isInteger(idx)) return;
+    if (lpick.selected.has(idx)) {
+      lpick.selected.delete(idx);
+      btn.setAttribute('aria-pressed', 'false');
+    } else {
+      lpick.selected.add(idx);
+      btn.setAttribute('aria-pressed', 'true');
+    }
+    syncLyricPickerUI();
+  });
+  els.lyricPickClear.addEventListener('click', () => {
+    lpick.selected.clear();
+    for (const btn of qsa('.lpick-item[aria-pressed="true"]', els.lyricPickList)) {
+      btn.setAttribute('aria-pressed', 'false');
+    }
+    syncLyricPickerUI();
+  });
+  els.swSyncProgress.addEventListener('click', () => {
+    lpick.syncProgress = !lpick.syncProgress;
+    setSwitch(els.swSyncProgress, lpick.syncProgress);
+  });
+  els.lyricPickApply.addEventListener('click', applyLyricPicker);
+}
+
+async function importMediaOrLyricsFile(file) {
+  if (!file) return false;
+  if (isImageFile(file)) return loadCoverBlob(file);
+  if (file.size > MAX_MEDIA_BYTES) {
+    toast('文件太大，请选择 500 MB 以内的音乐或歌词文件。', true);
+    return false;
+  }
+
+  if (isLyricFile(file)) {
+    let raw = '';
+    try { raw = await readTextSmart(file); }
+    catch { toast('歌词文件读取失败，请重试。', true); return false; }
+    const parsed = parseTimedLyrics(raw, state.parseMode);
+    if (!parsed.lines.length) {
+      toast('这个文件里没有识别到有效歌词。', true);
+      return false;
+    }
+    if (parsed.title) state.title = parsed.title.slice(0, 120);
+    if (parsed.artist) state.artist = parsed.artist.slice(0, 120);
+    if (Number.isFinite(parsed.durationSec) && parsed.durationSec > 0) {
+      state.extras.dur = formatClock(parsed.durationSec);
+    }
+
+    if (parsed.lines.length <= SHORT_LYRIC_LIMIT) {
+      const out = serializePickedLines(parsed.lines);
+      state.lyrics = out.text.slice(0, 40000);
+      if (out.parseMode) state.parseMode = out.parseMode;
+      state.focus = [];
+      const firstTimed = parsed.lines.find((l) => l.timeSec !== null);
+      if (firstTimed) state.extras.cur = formatClock(firstTimed.timeSec);
+      syncAll();
+      touch({ fonts: true });
+      toast(`已导入 ${parsed.lines.length} 句歌词`);
+      return true;
+    }
+
+    syncAll();
+    touch({ fonts: true });
+    openLyricPicker(parsed.lines, {
+      title: state.title,
+      artist: state.artist,
+      durSec: parsed.durationSec,
+      opener: els.importMediaBtn,
+    });
+    return true;
+  }
+
+  if (isAudioFile(file)) {
+    let info;
+    try {
+      info = await extractAudioMetadata(file);
+    } catch (err) {
+      console.warn('[歌词卡片] 音频解析失败', err);
+      toast('暂无法读取这个音频文件，请确认是 .m4a、.mp3 或 .flac 格式。', true);
+      return false;
+    }
+
+    let gotCover = false;
+    if (info.coverBlob) {
+      gotCover = await loadCoverBlob(info.coverBlob, { user: false, persist: true });
+    }
+    const inferred = inferFromFileName(file.name);
+    const nextTitle = info.title || (!state.title ? inferred.title : '');
+    const nextArtist = info.artist || (!state.artist ? inferred.artist : '');
+    if (nextTitle) state.title = nextTitle.slice(0, 120);
+    if (nextArtist) state.artist = nextArtist.slice(0, 120);
+
+    const parsed = info.lyrics ? parseTimedLyrics(info.lyrics, state.parseMode) : { lines: [], durationSec: null, title: '', artist: '' };
+    if (!state.title && parsed.title) state.title = parsed.title.slice(0, 120);
+    if (!state.artist && parsed.artist) state.artist = parsed.artist.slice(0, 120);
+
+    const durSec = info.durationSec || parsed.durationSec || null;
+    if (Number.isFinite(durSec) && durSec > 0) {
+      state.extras.dur = formatClock(durSec);
+    }
+
+    if (!parsed.lines.length) {
+      syncAll();
+      touch({ fonts: true });
+      if (gotCover || nextTitle || nextArtist) {
+        toast('已提取封面与歌曲信息（该音频未内嵌歌词）');
+      } else {
+        toast('该音频内未找到内嵌封面或歌词。', true);
+      }
+      return true;
+    }
+
+    if (parsed.lines.length <= SHORT_LYRIC_LIMIT) {
+      const out = serializePickedLines(parsed.lines);
+      state.lyrics = out.text.slice(0, 40000);
+      if (out.parseMode) state.parseMode = out.parseMode;
+      state.focus = [];
+      const firstTimed = parsed.lines.find((l) => l.timeSec !== null);
+      if (firstTimed) state.extras.cur = formatClock(firstTimed.timeSec);
+      syncAll();
+      touch({ fonts: true });
+      toast('已导入歌曲信息与歌词');
+      return true;
+    }
+
+    syncAll();
+    touch({ fonts: true });
+    openLyricPicker(parsed.lines, {
+      title: state.title,
+      artist: state.artist,
+      durSec,
+      opener: els.importMediaBtn,
+    });
+    return true;
+  }
+
+  toast('请拖入图片，或 .m4a、.mp3、.flac、.lrc、.ttml 文件。', true);
+  return false;
+}
 
 function hasFiles(e) {
   const types = e.dataTransfer && e.dataTransfer.types;
   return !!types && Array.from(types).includes('Files');
+}
+
+function anyModalOpen() {
+  return exp.open || lpick.open;
 }
 
 function bindCoverIntake() {
@@ -1738,12 +2050,12 @@ function bindCoverIntake() {
     if (!hasFiles(e)) return;
     e.preventDefault();
     depth += 1;
-    if (!exp.open) document.body.classList.add('dragging');
+    if (!anyModalOpen()) document.body.classList.add('dragging');
   });
   document.addEventListener('dragover', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = exp.open ? 'none' : 'copy';
+    e.dataTransfer.dropEffect = anyModalOpen() ? 'none' : 'copy';
   });
   document.addEventListener('dragleave', (e) => {
     if (!hasFiles(e)) return;
@@ -1754,16 +2066,19 @@ function bindCoverIntake() {
     if (!hasFiles(e)) return;
     e.preventDefault();
     clear();
-    if (exp.open) return;
-    const file = Array.from(e.dataTransfer.files || []).find(isImageFile);
-    if (file) loadCoverBlob(file);
-    else toast('拖进来的不是图片，请拖 JPG、PNG 或 WebP 文件。', true);
+    if (anyModalOpen()) return;
+    const files = Array.from(e.dataTransfer.files || []);
+    const media = files.find((f) => isAudioFile(f) || isLyricFile(f));
+    if (media) { importMediaOrLyricsFile(media); return; }
+    const img = files.find(isImageFile);
+    if (img) loadCoverBlob(img);
+    else toast('请拖入图片，或 .m4a、.mp3、.flac、.lrc、.ttml 文件。', true);
   });
   window.addEventListener('blur', clear);
 
   document.addEventListener('paste', (e) => {
     const data = e.clipboardData;
-    if (!data || exp.open) return;
+    if (!data || anyModalOpen()) return;
     let file = null;
     for (const f of Array.from(data.files || [])) {
       if (isImageFile(f)) { file = f; break; }
@@ -1917,25 +2232,27 @@ async function generateExport() {
   }
 }
 
-function focusables() {
-  return qsa('button, [href], input, select, textarea, [tabindex]', els.dialog)
+function focusables(root = els.dialog) {
+  return qsa('button, [href], input, select, textarea, [tabindex]', root)
     .filter((el) => !el.disabled && !el.hidden && el.tabIndex >= 0 && el.getClientRects().length > 0);
 }
 
 function onDialogKey(e) {
+  const activeRoot = lpick.open ? els.lyricDialog : els.dialog;
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
-    closeExport();
+    if (lpick.open) closeLyricPicker();
+    else closeExport();
     return;
   }
   if (e.key !== 'Tab') return;
-  const list = focusables();
-  if (!list.length) { e.preventDefault(); els.dialog.focus(); return; }
+  const list = focusables(activeRoot);
+  if (!list.length) { e.preventDefault(); activeRoot.focus(); return; }
   const first = list[0];
   const last = list[list.length - 1];
   const active = document.activeElement;
-  const inside = els.dialog.contains(active);
+  const inside = activeRoot.contains(active);
   if (e.shiftKey && (active === first || !inside)) {
     e.preventDefault();
     last.focus();
@@ -2178,6 +2495,7 @@ async function boot() {
   bindEditor();
   bindCoverIntake();
   bindExport();
+  bindLyricPicker();
   bindGlobal();
 
   injectFontCss();
@@ -2240,6 +2558,7 @@ if (new URLSearchParams(location.search).has('test')) {
     setMobileDrawer,
     openExport,
     closeExport,
+    importFile: (file) => importMediaOrLyricsFile(file),
     loadCoverBlob: (blob) => loadCoverBlob(blob, { user: true, persist: false }),
     rerender: () => renderPreview(),
   };

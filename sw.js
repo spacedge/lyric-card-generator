@@ -11,8 +11,8 @@
  */
 'use strict';
 
-const CACHE = 'lyric-card-v14';
-const FONT_CACHE = 'lyric-card-fonts-v14';
+const CACHE = 'lyric-card-v15';
+const FONT_CACHE = 'lyric-card-fonts-v15';
 const KEEP = [CACHE, FONT_CACHE];
 
 // 相对 sw.js 所在目录，页面放在任何子路径都成立
@@ -25,6 +25,7 @@ const PRECACHE = [
   'src/storage.js',
   'src/color.js',
   'src/lyrics.js',
+  'src/media.js',
   'src/text.js',
   'src/ruby.js',
   'src/render/common.js',

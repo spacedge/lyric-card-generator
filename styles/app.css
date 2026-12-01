@@ -366,6 +366,56 @@ input[type="range"] { width: 100%; accent-color: var(--primary); height: 32px; m
 .export-actions .grid2[data-n="1"] { grid-template-columns: minmax(0, 1fr); }
 .export-actions .grid2[data-n="0"] { display: none; }
 
+/* lyric snippet picker modal (NetEase-inspired translucent glass selection) */
+.lyric-pick-dialog { width: min(468px, 100%); max-height: min(84vh, 720px); gap: 12px; overflow: hidden; }
+.lyric-pick-head { align-items: center; gap: 6px; margin-right: -6px; }
+.lyric-pick-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lyric-pick-titles h2 { font-size: 18px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lyric-pick-titles .helper { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lyric-pick-list {
+  flex: 1 1 auto; min-height: 180px; max-height: 52vh;
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin;
+  background: var(--surface-mid); border-radius: 20px; padding: 10px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.lpick-item {
+  flex: none; width: 100%; border: 0; border-radius: 14px; padding: 11px 14px;
+  background: transparent; color: var(--on-surface);
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  text-align: left; opacity: .62;
+  transition: background .16s cubic-bezier(.2,0,0,1), box-shadow .16s cubic-bezier(.2,0,0,1), opacity .16s, transform .12s cubic-bezier(.2,0,0,1);
+}
+@media (hover: hover) {
+  .lpick-item:hover:not([aria-pressed="true"]) {
+    opacity: .88;
+    background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+  }
+}
+.lpick-item:active { transform: scale(.988); }
+.lpick-item[aria-pressed="true"] {
+  opacity: 1;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--primary) 20%, var(--surface-highest) 82%),
+    color-mix(in srgb, var(--primary) 8%, var(--surface-high) 88%)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .24),
+    inset 0 0 0 1px color-mix(in srgb, var(--primary) 46%, transparent),
+    0 6px 16px -6px var(--shadow);
+}
+.lpick-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.lpick-orig { font-size: 15px; line-height: 22px; font-weight: 500; word-break: break-word; }
+.lpick-item[aria-pressed="true"] .lpick-orig { font-weight: 600; }
+.lpick-trans { font-size: 12.5px; line-height: 18px; color: var(--on-surface-variant); word-break: break-word; }
+.lpick-time {
+  flex: none; font-family: var(--font-mono); font-size: 11.5px; line-height: 20px;
+  color: var(--on-surface-variant); opacity: .75; padding-top: 1px;
+}
+.lpick-item[aria-pressed="true"] .lpick-time { color: var(--primary); opacity: 1; font-weight: 600; }
+.lyric-time-row { min-height: 36px; padding: 2px 2px; }
+.lyric-pick-actions { display: flex; flex-direction: column; }
+
 /* snackbar */
 .snackbar { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 16px); min-width: 200px; max-width: calc(100% - 32px); background: var(--inverse-surface); color: var(--inverse-on-surface); border-radius: 8px; padding: 12px 16px; font-size: 14px; line-height: 20px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 50; box-shadow: 0 4px 12px var(--shadow); }
 .snackbar.show { opacity: 1; transform: translate(-50%, 0); }
@@ -581,9 +631,11 @@ body.dragging .preview-pane { box-shadow: inset 0 0 0 3px var(--primary); }
   .dialog-head { flex: none; }
   .export-stage { flex: 1 1 0; min-height: 0; max-height: none; padding: 10px; overflow: hidden; }
   .export-stage img { max-width: 100%; max-height: 100%; }
-  .export-meta, .export-wm-row, .export-actions { flex: none; }
+  .export-meta, .export-wm-row, .export-actions, .lyric-time-row, .lyric-pick-actions { flex: none; }
   .export-actions { gap: 8px; }
-  .export-wm-row { min-height: 36px; }
+  .export-wm-row, .lyric-time-row { min-height: 36px; }
+  .lyric-pick-dialog { max-height: none; }
+  .lyric-pick-list { flex: 1 1 0; min-height: 0; max-height: none; padding: 8px; }
 }
 
 @media (max-width: 380px) {
