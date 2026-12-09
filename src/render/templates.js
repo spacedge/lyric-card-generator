@@ -342,13 +342,15 @@ function photoInk(dark) {
 }
 
 /** Gradients only where text sits: a band at the top for the title row, and one under the lyrics. */
-function textShades(ctx, H, lyricsTop, ink, dark) {
+function textShades(ctx, H, lyricsTop, ink, dark, hasTop = true) {
   const t = ink.tone;
-  const top = ctx.createLinearGradient(0, 0, 0, 120);
-  top.addColorStop(0, `rgba(${t}, ${dark ? 0.45 : 0.55})`);
-  top.addColorStop(1, `rgba(${t}, 0)`);
-  ctx.fillStyle = top;
-  ctx.fillRect(0, 0, W, 120);
+  if (hasTop) {
+    const top = ctx.createLinearGradient(0, 0, 0, 120);
+    top.addColorStop(0, `rgba(${t}, ${dark ? 0.45 : 0.55})`);
+    top.addColorStop(1, `rgba(${t}, 0)`);
+    ctx.fillStyle = top;
+    ctx.fillRect(0, 0, W, 120);
+  }
   const from = Math.max(0, lyricsTop - 90);
   const bot = ctx.createLinearGradient(0, from, 0, H);
   bot.addColorStop(0, `rgba(${t}, 0)`);
@@ -358,34 +360,49 @@ function textShades(ctx, H, lyricsTop, ink, dark) {
   ctx.fillRect(0, from, W, H - from);
 }
 
-/** Thumbnail, title, artist and optional date along the top of a photo card. */
+/** Header metadata presence and height for photo templates (沉浸 / 景深). */
+function photoHeaderMeta(env) {
+  const st = env.st, ex = st.extras;
+  const showCover = st.showPhotoCover !== false;
+  const t = (st.title || '').trim();
+  const a = (st.artist || '').trim();
+  const showDate = !!(env.sup.date && ex.date && (ex.dateText || '').trim());
+  const hasTop = showCover || !!t || !!a || showDate;
+  const headerH = showCover ? 64 : (t && a ? 42 : (hasTop ? 24 : 0));
+  return { showCover, t, a, showDate, hasTop, headerH };
+}
+
+/** Thumbnail (optional), title, artist and optional date along the top of a photo card. */
 function photoHeader(ctx, env, ink) {
-  const st = env.st, ex = st.extras, w = env.fp.w;
-  drawCoverCard(ctx, env.cover.source, 32, 32, 64, 14, null, env.k);
-  const showDate = env.sup.date && ex.date && (ex.dateText || '').trim();
+  const ex = env.st.extras, w = env.fp.w;
+  const { showCover, t, a, showDate } = photoHeaderMeta(env);
+  if (showCover) drawCoverCard(ctx, env.cover.source, 32, 32, 64, 14, null, env.k);
   let dateW = 0;
   if (showDate) {
     setFont(ctx, 400, 11, MONO);
     dateW = ctx.measureText(ex.dateText.trim()).width + ex.dateText.trim().length * 0.6 + 16;
   }
-  const tx = 110, tMax = W - tx - 32 - dateW;
-  const t = (st.title || '').trim(), a = (st.artist || '').trim();
+  const tx = showCover ? 110 : 32;
+  const tMax = W - tx - 32 - dateW;
+  const titleY = showCover ? (a ? 52 : 64) : (a ? 43 : 44);
+  const artistY = showCover ? (t ? 75 : 64) : (t ? 66 : 44);
+  const dateY = showCover ? 64 : (t && a ? 54 : 44);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   if (t) {
     setFont(ctx, w.medium, 17, familyFor(env.fp, t));
     ctx.fillStyle = ink.ink;
-    ctx.fillText(ellipsize(ctx, t, tMax), tx, a ? 52 : 64);
+    ctx.fillText(ellipsize(ctx, t, tMax), tx, titleY);
   }
   if (a) {
     setFont(ctx, w.regular, 13, familyFor(env.fp, a));
     ctx.fillStyle = ink.sub;
-    ctx.fillText(ellipsize(ctx, a, tMax), tx, t ? 75 : 64);
+    ctx.fillText(ellipsize(ctx, a, tMax), tx, artistY);
   }
   if (showDate) {
     setFont(ctx, 400, 11, MONO);
     ctx.fillStyle = ink.time;
-    drawSpaced(ctx, ex.dateText.trim(), W - 32, 64, 0.6, 'right');
+    drawSpaced(ctx, ex.dateText.trim(), W - 32, dateY, 0.6, 'right');
   }
 }
 
@@ -399,10 +416,12 @@ function photoLyrics(ctx, env, p, H, draw) {
   const showProg = env.sup.progress && ex.progress;
   const padBot = st.watermark ? 44 : 32;
   const bottom = showProg ? 32 + 42 : 0;
-  const natural = 32 + 64 + 32 + lyrH + bottom + padBot;
-  const top = Math.max(128, (H || natural) - padBot - bottom - lyrH);
+  const { hasTop, headerH } = photoHeaderMeta(env);
+  const topGap = hasTop ? 32 + headerH + 32 : 32;
+  const natural = topGap + lyrH + bottom + padBot;
+  const top = Math.max(topGap, (H || natural) - padBot - bottom - lyrH);
   return {
-    natural, top, showProg,
+    natural, top, showProg, hasTop,
     draw(ink) {
       const align = st.align === 'center' ? 'center' : 'left';
       const lx = align === 'center' ? W / 2 : 32;
@@ -482,7 +501,7 @@ const immersive = {
     }
     ctx.fillStyle = `rgba(${ink.tone}, ${dark ? 0.18 : 0.22})`;
     ctx.fillRect(0, 0, W, H);
-    textShades(ctx, H, lyr.top, ink, dark);
+    textShades(ctx, H, lyr.top, ink, dark, lyr.hasTop);
     photoHeader(ctx, env, ink);
     lyr.draw(ink);
     return lyr.natural;
@@ -528,7 +547,7 @@ const depth = {
     ctx.drawImage(nearLayer.c, 0, 0, W, H);
     ctx.fillStyle = `rgba(${ink.tone}, ${dark ? 0.1 : 0.14})`;
     ctx.fillRect(0, 0, W, H);
-    textShades(ctx, H, lyr.top, ink, dark);
+    textShades(ctx, H, lyr.top, ink, dark, lyr.hasTop);
     photoHeader(ctx, env, ink);
     lyr.draw(ink);
     return lyr.natural;

@@ -14,11 +14,11 @@ const PHOTO_RATIOS = ['9:16', '4:5', '1:1'];   // the photo templates need a fix
 // supports.style = the 忠实/柔和/鲜明/单色 control changes this template;
 // supports.blur = it has a blur strength; supports.crop = the cover can be moved left/right.
 export const TEMPLATE_INFO = {
-  compact:   { label: '紧凑', defaultRatio: 'auto', ratios: ALL_RATIOS,   supports: { dark: true, style: true,  blur: false, crop: false, progress: true,  qr: true,  date: true, note: false } },
-  classic:   { label: '经典', defaultRatio: 'auto', ratios: ALL_RATIOS,   supports: { dark: true, style: true,  blur: false, crop: false, progress: false, qr: true,  date: true, note: false } },
-  immersive: { label: '沉浸', defaultRatio: '9:16', ratios: PHOTO_RATIOS, supports: { dark: true, style: false, blur: true,  crop: false, progress: true,  qr: false, date: true, note: false } },
-  depth:     { label: '景深', defaultRatio: '9:16', ratios: PHOTO_RATIOS, supports: { dark: true, style: false, blur: true,  crop: true,  progress: true,  qr: false, date: true, note: false } },
-  quiet:     { label: '留白', defaultRatio: 'auto', ratios: ALL_RATIOS,   supports: { dark: true, style: true,  blur: false, crop: false, progress: true,  qr: false, date: true, note: true } },
+  compact:   { label: '紧凑', defaultRatio: 'auto', ratios: ALL_RATIOS,   supports: { dark: true, style: true,  blur: false, crop: false, photoCover: false, progress: true,  qr: true,  date: true, note: false } },
+  classic:   { label: '经典', defaultRatio: 'auto', ratios: ALL_RATIOS,   supports: { dark: true, style: true,  blur: false, crop: false, photoCover: false, progress: false, qr: true,  date: true, note: false } },
+  immersive: { label: '沉浸', defaultRatio: '9:16', ratios: PHOTO_RATIOS, supports: { dark: true, style: false, blur: true,  crop: false, photoCover: true,  progress: true,  qr: false, date: true, note: false } },
+  depth:     { label: '景深', defaultRatio: '9:16', ratios: PHOTO_RATIOS, supports: { dark: true, style: false, blur: true,  crop: true,  photoCover: true,  progress: true,  qr: false, date: true, note: false } },
+  quiet:     { label: '留白', defaultRatio: 'auto', ratios: ALL_RATIOS,   supports: { dark: true, style: true,  blur: false, crop: false, photoCover: false, progress: true,  qr: false, date: true, note: true } },
 };
 export const TEMPLATE_ORDER = ['compact', 'classic', 'immersive', 'depth', 'quiet'];
 export const BLUR_LEVELS = ['light', 'mid', 'heavy'];
@@ -80,11 +80,12 @@ function normalize(state) {
   const depthX = typeof state.depthX === 'number' && Number.isFinite(state.depthX) ? Math.min(1, Math.max(0, state.depthX)) : null;
   const lineGap = LINE_GAPS.includes(state.lineGap) ? state.lineGap : 'normal';
   const watermark = state.watermark !== false;
+  const showPhotoCover = state.showPhotoCover !== false;
   return {
     template: 'compact', title: '', artist: '', lyrics: '', parseMode: 'bilingual', focus: [], seed: FALLBACK_SEED,
-    variant: 'content', font: 'sans', scale: 1, lineGap, watermark, align: 'left', showTrans: true, showRuby: true, ratio: 'auto',
+    variant: 'content', font: 'sans', scale: 1, lineGap, watermark, showPhotoCover, align: 'left', showTrans: true, showRuby: true, ratio: 'auto',
     ...state,
-    dark, blur, depthX, lineGap, watermark,
+    dark, blur, depthX, lineGap, watermark, showPhotoCover,
     extras: { ...EXTRA_DEFAULTS, ...(state.extras || {}) },
   };
 }

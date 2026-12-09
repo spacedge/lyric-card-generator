@@ -146,6 +146,7 @@ function defaultState() {
     scale: 1,
     lineGap: 'normal',
     watermark: true,
+    showPhotoCover: true,
     align: 'left',
     showTrans: true,
     showRuby: true,
@@ -199,7 +200,7 @@ function cacheEls() {
     'modeSeg', 'modeHelp', 'focusDisclosure', 'focusBadge', 'pickList', 'pickClear',
     'swatches', 'eyedropBtn', 'eyedropBox', 'eyedropStage', 'eyedropCanvas', 'eyedropLoupe', 'eyedropDot', 'eyedropHex', 'eyedropDone',
     'darkSeg', 'darkHelp',
-    'ratioHelp', 'blurRow', 'blurSeg', 'cropRow', 'fCrop', 'cropAuto',
+    'ratioHelp', 'blurRow', 'blurSeg', 'cropRow', 'fCrop', 'cropAuto', 'photoCoverRow', 'swPhotoCover',
     'fontChips', 'customChip', 'fontBtn', 'fontInput', 'fontHelp',
     'fScale', 'scaleOut', 'scaleReset', 'lineGapSeg', 'alignSeg', 'swTrans', 'rubyRow', 'swRuby',
     'resetBtn', 'exportBtn',
@@ -303,6 +304,7 @@ function applySaved(saved) {
     if (typeof s.scale === 'number' && Number.isFinite(s.scale)) state.scale = clamp(s.scale, 0.8, 1.3);
     if (LINE_GAPS.includes(s.lineGap)) state.lineGap = s.lineGap;
     if (typeof s.watermark === 'boolean') state.watermark = s.watermark;
+    if (typeof s.showPhotoCover === 'boolean') state.showPhotoCover = s.showPhotoCover;
     if (ALIGNS.includes(s.align)) state.align = s.align;
     if (typeof s.showTrans === 'boolean') state.showTrans = s.showTrans;
     if (typeof s.showRuby === 'boolean') state.showRuby = s.showRuby;
@@ -992,6 +994,8 @@ function syncTemplateUI() {
   if (sup.blur) setPressed(els.blurSeg, state.blur[t]);
   els.cropRow.hidden = !sup.crop;
   if (sup.crop) syncCrop();
+  els.photoCoverRow.hidden = !sup.photoCover;
+  if (sup.photoCover) setSwitch(els.swPhotoCover, state.showPhotoCover);
   for (const block of els.extraBlocks) {
     block.hidden = sup[block.dataset.x] === false;
   }
@@ -1161,6 +1165,7 @@ function syncAll() {
   setPressed(els.lineGapSeg, state.lineGap);
   setPressed(els.alignSeg, state.align);
   setSwitch(els.swWatermark, state.watermark);
+  setSwitch(els.swPhotoCover, state.showPhotoCover);
   setSwitch(els.swTrans, state.showTrans);
   setSwitch(els.swRuby, state.showRuby);
   syncScaleUI();
@@ -1659,6 +1664,11 @@ function bindEditor() {
   els.cropAuto.addEventListener('click', () => {
     state.depthX = null;
     syncCrop();
+    touch();
+  });
+  els.swPhotoCover.addEventListener('click', () => {
+    state.showPhotoCover = !state.showPhotoCover;
+    setSwitch(els.swPhotoCover, state.showPhotoCover);
     touch();
   });
 
@@ -2272,6 +2282,7 @@ function openExport(opener) {
   setInert(true);
   document.addEventListener('keydown', onDialogKey, true);
   setSwitch(els.swWatermark, state.watermark);
+  setSwitch(els.swPhotoCover, state.showPhotoCover);
   let probe = null;
   try { probe = new File([''], 'a.png', { type: 'image/png' }); } catch { /* ignore */ }
   layoutActions(probe);
@@ -2360,6 +2371,7 @@ function bindExport() {
   els.swWatermark.addEventListener('click', () => {
     state.watermark = !state.watermark;
     setSwitch(els.swWatermark, state.watermark);
+  setSwitch(els.swPhotoCover, state.showPhotoCover);
     touch({ thumbs: false });
     generateExport();
   });
